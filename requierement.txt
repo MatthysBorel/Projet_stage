@@ -1,0 +1,15 @@
+cp[cli]
+fastmcp
+langchain-core
+langchain-community
+langchain-ollama
+sqlalchemy
+psycopg2-binary
+streamlit
+folium
+streamlit-folium
+pillow
+matplotlib
+python-dotenv
+geoalchemy2
+langchain-groq
