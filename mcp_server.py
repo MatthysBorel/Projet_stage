@@ -3,8 +3,11 @@ from langchain_community.utilities import SQLDatabase
 from sqlalchemy import inspect
 from dotenv import load_dotenv
 import ast
+from sqlalchemy import text
 from geoalchemy2 import Geometry
 import os
+import httpx
+import json
 
 load_dotenv()
 
@@ -137,7 +140,8 @@ def run_sql(query: str) -> str:
     db = _get_db()
     query = query.replace("```sql", "").replace("```", "").strip()
     try:
-        return str(db.run(query))
+        result = db.run(query)
+        return result if result and result != "[]" else "Aucun résultat retourné."
     except Exception as e:
         return f"ERREUR: {e}"
 
@@ -152,6 +156,50 @@ def run_geojson_sql(query: str) -> str:
         return str(result)
     except Exception as e:
         return f"ERREUR: {e}"
+
+
+def _ollama_call(system: str, user: str) -> str:
+    model = os.getenv("MISTRAL_MODEL", "mistral")
+    host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
+    payload = {
+        "model": model,
+        "stream": False,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+    }
+    response = httpx.post(f"{host}/api/chat", json=payload, timeout=60)
+    response.raise_for_status()
+    return response.json()["message"]["content"].strip()
+
+
+@mcp.tool()
+def translate(text: str, direction: str = "fr_to_en") -> str:
+    """Traduit un texte entre le francais et l'anglais.
+    direction: 'fr_to_en' (francais -> anglais) ou 'en_to_fr' (anglais -> francais).
+    """
+    from deep_translator import GoogleTranslator
+    src, tgt = ("fr", "en") if direction == "fr_to_en" else ("en", "fr")
+    return GoogleTranslator(source=src, target=tgt).translate(text)
+
+
+@mcp.tool()
+def rewrite_for_sql(question: str, schema_summary: str = "") -> str:
+    """Reformule une question utilisateur en langage clair et non ambigu
+    pour faciliter la generation d'une requete SQL precise.
+    schema_summary: extrait optionnel du schema pour aider la reformulation.
+    """
+    context = f"\nDatabase schema excerpt:\n{schema_summary}" if schema_summary else ""
+    system = (
+    "You are a data analyst expert in SQL and PostGIS databases."
+    " Rewrite the user question into a clear, unambiguous, complete English specification"
+    " that a SQL query generator can use directly."
+    " Be explicit about: tables involved, filters, aggregations, joins, ordering, and limits."
+    " Do NOT write any SQL code, only plain English."
+    f"{context}"
+)
+    return _ollama_call(system, question)
 
 
 if __name__ == "__main__":

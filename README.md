@@ -37,7 +37,7 @@ Streamlit (app.py)
 ```bash
 git clone <votre-repo>
 cd <votre-repo>
-pip install -r requirements.txt
+pip install -r requierement.txt
 ```
 
 ### 2. Configurer l'environnement
