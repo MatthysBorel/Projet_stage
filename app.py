@@ -63,11 +63,11 @@ def route_query(question: str, chat_history: list) -> str:
 
     schema = get_schema()
     prompt = (
-        f"You are a data analyst and database specialist.\n"
-        f"Schema: {schema[:500]}\n"
-        f"History: {chat_history}\n"
-        f"Question: {question}\n"
-        "Answer ONLY with 'sql', 'image' or 'map'."
+        f"Tu es un analyste de données et spécialiste en bases de données.\n"
+        f"Schéma : {schema[:500]}\n"
+        f"Historique : {chat_history}\n"
+        f"Question : {question}\n"
+        "Réponds UNIQUEMENT par 'sql', 'image' ou 'map'."
     )
     response = _llm().invoke(prompt)
     return response.content.strip().lower().split()[0]
@@ -75,49 +75,63 @@ def route_query(question: str, chat_history: list) -> str:
 
 def generate_sql(question: str, chat_history: list) -> str:
     schema = get_schema()
-    prompt = f"""You are a data analyst working for a company.
-You are interacting with a user who asks questions about the company's spatial database (PostGIS).
-From the table schema below, write a SQL query that would answer the user's question.
-Also take into account the conversation history when formulating your response.
+    prompt = f"""Tu es un analyste de données travaillant pour une entreprise.
+Tu interagis avec un utilisateur qui pose des questions sur la base de données spatiale de l'entreprise (PostGIS).
+À partir du schéma de table ci-dessous, écris une requête SQL qui répond à la question de l'utilisateur.
+Tiens également compte de l'historique de la conversation pour formuler ta réponse.
 
-If the question concerns time, the current date is: {NOW}.
+Si la question concerne le temps, la date actuelle est : {NOW}.
 
-The database tracks life trajectories broken down into life episodes.
-There are 4 episode types: family, professional, leisure and residential.
-An episode has a start and an end marked by an event, and episodes are chained:
-the end of one episode is the start of the next.
+La base de données suit des trajectoires de vie décomposées en épisodes de vie.
+Il existe 4 types d'épisodes : familial, professionnel, loisir et résidentiel.
+Un épisode a un début et une fin marqués par un événement, et les épisodes sont chaînés :
+la fin d'un épisode est le début du suivant.
 
-RULES:
-- Return ONLY the SQL query, no backticks, no explanation
-- NEVER use ST_DistanceSphere(), use ST_Distance(geom::geography, geom::geography)
-- To cast text to int: CAST(NULLIF(regexp_replace(col, '\\D', '', 'g'), '') AS INTEGER)
-- To count rows, ALWAYS use COUNT(*), never COUNT(column_name)
-- 'NA' is a literal city value stored in the database (string "NA"). Never treat it as NULL, NaN, or a missing value. If the user mentions "NA", use WHERE commune = 'NA' or equivalent.
+REGLES :
+- Retourne UNIQUEMENT la requête SQL, sans backticks, sans explication
+- N'utilise JAMAIS ST_DistanceSphere(), utilise ST_Distance(geom::geography, geom::geography)
+- Pour convertir du texte en entier : CAST(NULLIF(regexp_replace(col, '\\D', '', 'g'), '') AS INTEGER)
+- Pour compter des lignes, utilise TOUJOURS COUNT(*), jamais COUNT(nom_colonne)
+- 'NA' est une valeur de commune littérale stockée dans la base (chaîne "NA"). Ne la traite jamais comme NULL, NaN ou une valeur manquante. Si l'utilisateur mentionne "NA", utilise WHERE commune = 'NA' ou équivalent.
 
 <SCHEMA>{schema}</SCHEMA>
 
-Use the exact column names from the schema, not from the examples.
-Conversation history: {chat_history}
+Utilise les noms de colonnes exacts du schéma, pas ceux des exemples.
+Historique de conversation : {chat_history}
 
-Before writing the SQL query, you must:
-1. Identify the tables containing the requested data
-2. Identify the joins needed to link these tables
-3. Write the query only after these two steps
+Avant d'écrire la requête SQL, tu dois :
+1. Identifier les tables contenant les données demandées
+2.Identifier quelle renomma
+2. Identifier les jointures nécessaires pour relier ces tables
+3. Écrire la requête seulement après ces deux étapes
+Écris uniquement la requête SQL — pas de texte explicatif, pas de commentaires, pas de backticks.
 
-If the question mentions "family episodes", use the familial_episode table. Never substitute a table for a simpler one.
-Write only the SQL query — no explanatory text, no comments, no backticks.
+Exemples :
+Question : Quels sont les épisodes familiaux de la personne 5067 ?
+SQL :
+SELECT fe.pk_familial_episode, fe.date_debut, fe.date_fin, fe.statut_matrimonial, fe.nbenfant, fe.nbparent
+FROM familial_episode fe
+WHERE fe.fk_personne_id = 5067
+ORDER BY fe.date_debut;
 
-Examples:
-Question: What are the successive places of residence of person 5067, in chronological order?
-SQL:
+Question : Quels sont les épisodes résidentiels de la personne 5067 ?
+SQL :
+SELECT r.type_episode, r.date_debut, r.date_fin
+FROM residential_episode r
+WHERE r.fk_personne_id = 5067
+ORDER BY r.date_debut;
+
+Question : Quels sont les lieux de résidence successifs de la personne 5067 dans l'ordre chronologique ?
+SQL :
 SELECT r.type_episode, l.commune, r.date_debut, r.date_fin
 FROM residential_episode r
 JOIN localisation l ON r.fk_ref_loc = l.pk_ref_loc
 WHERE r.fk_personne_id = 5067
 ORDER BY r.date_debut;
 
-Question: Top 10 cities with the most residential episodes?
-SQL:
+
+Question : Top 10 des villes avec le plus d'épisodes résidentiels ?
+SQL :
 SELECT l.commune, COUNT(*) AS nb_episodes
 FROM residential_episode r
 JOIN localisation l ON r.fk_ref_loc = l.pk_ref_loc
@@ -125,8 +139,8 @@ GROUP BY l.commune
 ORDER BY nb_episodes DESC
 LIMIT 10;
 
-Question: Which persons have lived in more than 3 different cities?
-SQL:
+Question : Quelles personnes ont vécu dans plus de 3 villes différentes ?
+SQL :
 WITH residential_count AS (
     SELECT r.fk_personne_id, COUNT(DISTINCT l.commune) AS nb_communes
     FROM residential_episode r
@@ -137,8 +151,8 @@ SELECT rc.fk_personne_id, rc.nb_communes
 FROM residential_count rc
 WHERE rc.nb_communes > 3;
 
-Question: Which professional episodes took place within 50 km of the persons' birthplace? (limit 20)
-SQL:
+Question : Quels épisodes professionnels se sont déroulés à moins de 50 km du lieu de naissance des personnes ? (limite 20)
+SQL :
 SELECT
 pe.pk_professionnal_episode,
 pe.type_episode,
@@ -162,29 +176,67 @@ WHERE ST_Distance(
 ORDER BY distance_km
 LIMIT 20;
 
-History: {chat_history}
-Question: {question}
-SQL:"""
+Historique : {chat_history}
+Question : {question}
+SQL :"""
     response = _llm().invoke(prompt)
     return response.content.replace("```sql", "").replace("```", "").strip()
 
 
+def _format_sql_result(raw: str, sql: str = "") -> str:
+    import ast
+    import re
+    try:
+        parsed = ast.literal_eval(raw.strip())
+        if not isinstance(parsed, list) or not parsed:
+            return raw
+
+        col_names = []
+        if sql:
+            select_match = re.search(r'SELECT\s+(.*?)\s+FROM', sql, re.IGNORECASE | re.DOTALL)
+            if select_match:
+                cols_raw = select_match.group(1)
+                for part in cols_raw.split(","):
+                    part = part.strip()
+                    alias_match = re.search(r'\bAS\s+(\w+)\s*$', part, re.IGNORECASE)
+                    if alias_match:
+                        col_names.append(alias_match.group(1))
+                    else:
+                        col_names.append(part.split(".")[-1].split()[-1])
+
+        lines = []
+        for row in parsed:
+            if isinstance(row, (tuple, list)):
+                if col_names and len(col_names) == len(row):
+                    lines.append(", ".join(f"{col_names[i]}={row[i]}" for i in range(len(row))))
+                else:
+                    lines.append(str(row))
+            else:
+                lines.append(str(row))
+        return "\n".join(lines)
+    except Exception:
+        pass
+    return raw
+
+
 def generate_answer(question: str, sql: str, sql_result: str, chat_history: list) -> str:
-    prompt = f"""You are a data analyst. Answer the question based EXCLUSIVELY on the SQL result provided.
+    prompt = f"""Tu es un analyste de données. Réponds à la question en te basant EXCLUSIVEMENT sur le résultat SQL fourni.
 
-ABSOLUTE RULES:
-- Do NOT invent any data.
-- If the SQL result is empty or contains an error, say so explicitly.
-- Your answer must cite the exact values present in the result.
-- Do not give approximate or generic values like "[city]" or "[number]".
-- Write your final answer in French.
+REGLES ABSOLUES :
+- N'invente AUCUNE donnée.
+- Le résultat SQL ci-dessous est la source de vérité. S'il contient des lignes, il y a des données — ne dis JAMAIS qu'il n'y a pas de résultat si des lignes sont présentes.
+- Si le résultat est vraiment vide ("[]" ou aucune ligne), dis-le explicitement.
+- Ta réponse doit citer les valeurs exactes présentes dans le résultat.
+- Ne donne pas de valeurs approximatives ou génériques comme "[ville]" ou "[nombre]".
+- Rédige ta réponse finale en français.
+- Présente les données sous forme de liste ou tableau lisible.
 
-Question: {question}
+Question : {question}
 
-SQL result (source of truth):
+Résultat SQL (source de vérité — contient les vraies données) :
 {sql_result}
 
-Answer in French citing the exact values from the result. End with the SQL query used:
+Réponds en français en présentant les données du résultat ci-dessus. Termine avec la requête SQL utilisée :
 ```sql
 {sql}
 ```"""
@@ -196,28 +248,34 @@ def generate_geojson_sql(question: str, chat_history: list, error: str = None) -
     schema = get_schema()
     error_block = f"\nPrevious error: {error}\nFix it." if error else ""
 
-    prompt = f"""You are a PostGIS SQL expert.
-Generate ONLY a complete SQL query that returns a GeoJSON FeatureCollection.
-No backticks, no explanation.
+    prompt = f"""Tu es un expert SQL PostGIS.
+Génère UNIQUEMENT une requête SQL complète qui retourne un GeoJSON FeatureCollection.
+Sans backticks, sans explication.
 
-CRITICAL TABLE MAPPING — respect this exactly, never substitute one table for another:
-- residential episodes   -> table: residential_episode,    fk column: fk_ref_loc
-- professional episodes  -> table: professionnal_episode,  fk column: fk_ref_loc
-- family episodes        -> table: familial_episode,       fk column: fk_ref_loc
-- leisure episodes       -> table: loisir_episode,         fk column: fk_ref_loc
+CORRESPONDANCE DES TABLES — respecte ceci exactement, ne substitue jamais une table à une autre :
+- épisodes résidentiels   -> table : residential_episode,    colonne fk vers localisation : fk_ref_loc
+- épisodes professionnels -> table : professionnal_episode,  colonne fk vers localisation : fk_ref_loc
+- épisodes de loisir      -> table : loisir_episode,         colonne fk vers localisation : fk_ref_loc
+- épisodes familiaux      -> table : familial_episode,       PAS de fk_ref_loc direct.
+  Pour obtenir la localisation d'un épisode familial, tu DOIS passer par familial_event :
+  familial_episode fe
+  JOIN familial_event fev ON fev.fk_familial_episode = fe.pk_familial_episode
+  JOIN localisation l ON fev.fk_ref_loc = l.pk_ref_loc
 
-RULES:
-- the geom column is ONLY in the localisation table (alias l), never in the episode table.
-- 'NA' is a literal city string, never NULL.
-- Never reuse aliases already used.
-- Never use window functions (ROW_NUMBER, RANK, etc.) directly inside json_build_object or json_agg.
-- Always compute window functions in a CTE or subquery first.
-- If no specific person is mentioned, do NOT filter by person id — return all matching episodes.
+REGLES :
+- la colonne geom est UNIQUEMENT dans la table localisation (alias l), jamais dans la table épisode.
+- 'NA' est une chaîne de ville littérale, jamais NULL.
+- Ne réutilise jamais des alias déjà utilisés.
+- N'utilise jamais de fonctions fenêtre (ROW_NUMBER, RANK, etc.) directement dans json_build_object ou json_agg.
+- Calcule toujours les fonctions fenêtre dans un CTE ou une sous-requête d'abord.
+- Si aucune personne spécifique n'est mentionnée, ne filtre PAS par id de personne — retourne tous les épisodes correspondants.
+- Pour les épisodes familiaux, n'essaie JAMAIS de joindre familial_episode directement à localisation.
+- Ne génère JAMAIS de CTE ou de jointure vers des tables non liées à la question posée.
+- CRITIQUE : pour les épisodes RESIDENTIELS, utilise UNIQUEMENT residential_episode + localisation. N'utilise JAMAIS residential_event, residential_trajectory, familial_episode ou familial_event pour une question sur les épisodes résidentiels.
 
-Schema:
+Schéma :
 {schema}
-
-Example — map of ALL professional episodes:
+Exemple — carte des épisodes familiaux de la personne 1234 :
 SELECT json_build_object(
     'type', 'FeatureCollection',
     'features', json_agg(
@@ -226,66 +284,85 @@ SELECT json_build_object(
             'geometry', ST_AsGeoJSON(l.geom)::json,
             'properties', json_build_object(
                 'commune', l.commune,
-                'date_debut', pe.date_debut,
-                'date_fin', pe.date_fin,
-                'fk_personne_id', pe.fk_personne_id
+                'annee', fev.annee,
+                'type_event', fev.type_event,
+                'fk_personne_id', fev.fk_personne_id
             )
         )
     )
 ) AS geojson
-FROM professionnal_episode pe
-JOIN localisation l ON pe.fk_ref_loc = l.pk_ref_loc;
+FROM familial_episode fe
+JOIN familial_event fev ON fev.fk_familial_episode = fe.pk_familial_episode
+JOIN localisation l ON fev.fk_ref_loc = l.pk_ref_loc
+WHERE fev.fk_personne_id = 1234;
 
-Example — map of residential episodes for person 5067:
-SELECT json_build_object(
-    'type', 'FeatureCollection',
-    'features', json_agg(
-        json_build_object(
-            'type', 'Feature',
-            'geometry', ST_AsGeoJSON(l.geom)::json,
-            'properties', json_build_object(
-                'commune', l.commune,
-                'date_debut', r.date_debut,
-                'date_fin', r.date_fin
-            )
-        )
-    )
-) AS geojson
-FROM residential_episode r
-JOIN localisation l ON r.fk_ref_loc = l.pk_ref_loc
-WHERE r.fk_personne_id = 5067;
-
-History: {chat_history}
-Question: {question}{error_block}
-SQL:"""
+Historique : {chat_history}
+Question : {question}{error_block}
+SQL :"""
 
     response = _llm().invoke(prompt)
     sql = response.content.replace("```sql", "").replace("```", "").strip()
-    sql = re.sub(r'\br\.geom\b', 'l.geom', sql)
+    sql = re.sub(r'\b(?!l\.)\w+\.geom\b', 'l.geom', sql)
     return sql
 
 
+def generate_graph_sql(question: str) -> str:
+    schema = get_schema()
+    prompt = f"""Tu es un expert SQL PostGIS. Ecris UNE SEULE requete SQL simple pour repondre a la question.
+
+REGLES ABSOLUES :
+- Retourne UNIQUEMENT la requete SQL brute, sans backticks, sans explication, sans commentaires
+- Maximum 2 colonnes : une colonne categorielle/temporelle + une colonne COUNT(*) ou SUM()
+- INTERDIT : jointures avec des tables non liees a la question
+- INTERDIT : colonnes geometry, geom, ST_*
+- Utilise UNIQUEMENT les tables et colonnes qui existent dans le schema ci-dessous
+- Pour une evolution temporelle, GROUP BY sur une colonne de date/annee de la table principale
+
+EXEMPLES :
+Question : evolution du nombre d episodes professionnels par annee
+SQL :
+SELECT EXTRACT(YEAR FROM date_debut) AS annee, COUNT(*) AS nb_episodes
+FROM professionnal_episode
+WHERE date_debut IS NOT NULL
+GROUP BY annee
+ORDER BY annee;
+
+Question : repartition des types d episodes professionnels
+SQL :
+SELECT type_episode, COUNT(*) AS nb
+FROM professionnal_episode
+GROUP BY type_episode
+ORDER BY nb DESC;
+
+Question : nombre d episodes residentiels par annee
+SQL :
+SELECT EXTRACT(YEAR FROM date_debut) AS annee, COUNT(*) AS nb_episodes
+FROM residential_episode
+WHERE date_debut IS NOT NULL
+GROUP BY annee
+ORDER BY annee;
+
+<SCHEMA>{schema}</SCHEMA>
+
+Question : {question}
+SQL :"""
+    response = _llm().invoke(prompt)
+    sql = response.content.replace("```sql", "").replace("```", "").strip()
+    first_select = re.search(r'(SELECT\b.*)', sql, re.IGNORECASE | re.DOTALL)
+    if first_select:
+        sql = first_select.group(1).strip()
+    return sql
 def run_graph(question: str) -> str:
     import pandas as pd
-    from langchain_community.utilities import SQLDatabase
 
-    host = os.getenv("POSTGRES_HOST")
-    port = os.getenv("POSTGRES_PORT")
-    user = os.getenv("POSTGRES_USER")
-    password = os.getenv("POSTGRES_PASSWORD")
-    database = os.getenv("POSTGRES_DATABASE")
+    sql = generate_graph_sql(question)
 
-    if not all([host, port, user, password, database]):
-        raise ValueError(f"Missing environment variables: HOST={host} PORT={port} USER={user} DB={database}")
+    raw = mcp_call("run_graph_sql", {"query": sql})
+    if raw.startswith("ERREUR"):
+        raise ValueError(raw)
 
-    db_uri = f"postgresql+psycopg2://{user}:{password}@{host}:{port}/{database}"
-    db = SQLDatabase.from_uri(db_uri)
-
-    sql = generate_sql(question, [])
-    sql = sql.replace("```sql", "").replace("```", "").strip()
-
-    df = pd.read_sql(sql, db._engine)
-    df = df.fillna("NA") if df.isnull().values.any() else df
+    records = json.loads(raw)
+    df = pd.DataFrame(records)
 
     if df.empty:
         raise ValueError("The SQL query returned no data.")
@@ -293,27 +370,33 @@ def run_graph(question: str) -> str:
     columns_info = ", ".join([f"{col} ({df[col].dtype})" for col in df.columns])
     sample = df.head(5).to_string(index=False)
 
-    full_prompt = f"""Generate only Python code using matplotlib.
-THE CODE MUST BE IMMEDIATELY EXECUTABLE.
-No text, no Markdown, no ``` tags allowed.
-NEVER call plt.savefig(), plt.show() or plt.close().
-Do not import anything (pandas, matplotlib, io are already available).
+    full_prompt = f"""Génère uniquement du code Python utilisant matplotlib.
+LE CODE DOIT ETRE IMMEDIATEMENT EXECUTABLE.
+Pas de texte, pas de Markdown, pas de balises ```.
+N'appelle JAMAIS plt.savefig(), plt.show() ou plt.close().
+N'importe rien (pandas, matplotlib, io sont déjà disponibles).
 
-The DataFrame is called df and is ALREADY LOADED. Do not reload it.
-Available columns: {columns_info}
-Data sample:
+Le DataFrame s'appelle df et est DEJA CHARGE. Ne le recharge pas.
+Colonnes disponibles : {columns_info}
+Échantillon de données :
 {sample}
 
-Use only the columns listed above.
-Generate a chart suited to the data to answer the question.
-plt.figure(figsize=(10, 6)) must be the first line.
-End with plt.tight_layout().
+Utilise uniquement les colonnes listées ci-dessus.
+Génère un graphique adapté aux données pour répondre à la question.
+plt.figure(figsize=(10, 6)) doit être la première ligne.
+Termine par plt.tight_layout().
 
-Question: {question}
-Python code:"""
+Question : {question}
+Code Python :"""
 
     response = _llm().invoke(full_prompt)
     code = response.content.replace("```python", "").replace("```", "").strip()
+    code = "\n".join(
+        line for line in code.splitlines()
+        if "plt.show()" not in line
+        and "plt.savefig(" not in line
+        and "plt.close(" not in line
+    )
 
     plt.close("all")
     exec(code, {"plt": plt, "pd": pd, "df": df})
@@ -325,7 +408,7 @@ Python code:"""
 
 
 def generate_titre(question: str) -> str:
-    prompt = f"Generate a short and concise French title for a map or chart based on: {question}\nTitle:"
+    prompt = f"Génère un titre court et concis en français pour une carte ou un graphique basé sur : {question}\nTitre :"
     return _llm().invoke(prompt).content.strip()
 
 
@@ -424,29 +507,104 @@ if user_query and user_query.strip():
         response = None
 
         if "image" in route:
-            with st.spinner("Generation du graphique..."):
-                try:
-                    rewritten = mcp_call("rewrite_for_sql", {"question": user_query, "schema_summary": get_schema()[:800]})
+            import traceback
+            import pandas as pd
+            try:
+                with st.spinner("[1/5] Generation du SQL..."):
+                    sql = generate_graph_sql(user_query)
+                st.success(f"[1/5] SQL genere")
+                with st.expander("SQL graphique"):
+                    st.code(sql, language="sql")
 
-                    img_b64 = run_graph(rewritten)
-                    image_data = img_b64.split(",")[1]
-                    st.image(Image.open(io.BytesIO(base64.b64decode(image_data))))
-                    response = img_b64
-                except Exception as e:
-                    response = f"Erreur lors de la génération du graphique : {e}"
-                    st.error(response)
+                with st.spinner("[2/5] Execution SQL via MCP..."):
+                    raw = mcp_call("run_graph_sql", {"query": sql})
+                st.success(f"[2/5] MCP repond")
+                with st.expander("Reponse MCP brute"):
+                    st.write(raw[:500])
+
+                if raw.startswith("ERREUR"):
+                    raise ValueError(raw)
+
+                with st.spinner("[3/5] Construction du DataFrame..."):
+                    records = json.loads(raw)
+                    df = pd.DataFrame(records)
+                st.success(f"[3/5] DataFrame : {df.shape[0]} lignes, colonnes={list(df.columns)}")
+
+                if df.empty:
+                    raise ValueError("La requete SQL n'a retourne aucun resultat.")
+
+                columns_info = ", ".join([f"{col} ({df[col].dtype})" for col in df.columns])
+                sample = df.head(5).to_string(index=False)
+
+                full_prompt = f"""Génère uniquement du code Python utilisant matplotlib.
+LE CODE DOIT ETRE IMMEDIATEMENT EXECUTABLE.
+Pas de texte, pas de Markdown, pas de balises ```.
+N'appelle JAMAIS plt.savefig(), plt.show() ou plt.close().
+N'importe rien (pandas, matplotlib, io sont déjà disponibles).
+
+Le DataFrame s'appelle df et est DEJA CHARGE. Ne le recharge pas.
+Colonnes disponibles : {columns_info}
+Échantillon de données :
+{sample}
+
+Utilise uniquement les colonnes listées ci-dessus.
+Génère un graphique adapté aux données pour répondre à la question.
+plt.figure(figsize=(10, 6)) doit être la première ligne.
+Termine par plt.tight_layout().
+
+Question : {user_query}
+Code Python :"""
+
+                with st.spinner("[4/5] Generation du code matplotlib par le LLM..."):
+                    code_response = _llm().invoke(full_prompt)
+                    code = code_response.content.replace("```python", "").replace("```", "").strip()
+                    code = "\n".join(
+                        line for line in code.splitlines()
+                        if "plt.show()" not in line
+                        and "plt.savefig(" not in line
+                        and "plt.close(" not in line
+                    )
+                st.success("[4/5] Code matplotlib genere")
+                with st.expander("Code matplotlib genere"):
+                    st.code(code, language="python")
+
+                with st.spinner("[5/5] Execution du code et rendu..."):
+                    plt.close("all")
+                    exec(code, {"plt": plt, "pd": pd, "df": df})
+                    buf = io.BytesIO()
+                    plt.savefig(buf, format="png", bbox_inches="tight")
+                    plt.close("all")
+                    buf.seek(0)
+                    img_b64 = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+                st.success("[5/5] Graphique rendu")
+
+                image_data = img_b64.split(",")[1]
+                st.image(Image.open(io.BytesIO(base64.b64decode(image_data))))
+                response = img_b64
+
+            except Exception as e:
+                response = f"Erreur graphique : {e}"
+                st.error(response)
+                with st.expander("Traceback complet"):
+                    st.code(traceback.format_exc())
 
         elif "map" in route:
             with st.spinner("Generation de la carte..."):
                 try:
                     titre = generate_titre(user_query)
-                    rewritten = mcp_call("rewrite_for_sql", {"question": user_query, "schema_summary": get_schema()[:800]})
-                    geo_sql = generate_geojson_sql(rewritten, st.session_state.chat_history)
+                    geo_sql = generate_geojson_sql(user_query, st.session_state.chat_history)
 
                     with st.expander("Requete SQL GeoJSON"):
                         st.code(geo_sql, language="sql")
 
                     raw_result = mcp_call("run_geojson_sql", {"query": geo_sql})
+
+                    if raw_result.startswith("ERREUR"):
+                        st.warning(f"Erreur SQL, tentative de correction... ({raw_result[:200]})")
+                        geo_sql = generate_geojson_sql(user_query, st.session_state.chat_history, error=raw_result)
+                        with st.expander("Requete SQL GeoJSON (corrigee)"):
+                            st.code(geo_sql, language="sql")
+                        raw_result = mcp_call("run_geojson_sql", {"query": geo_sql})
 
                     with st.expander("Resultat brut"):
                         st.write(raw_result[:500])
@@ -475,12 +633,9 @@ if user_query and user_query.strip():
         else:
             with st.spinner("Generation de la reponse SQL..."):
                 try:
-                    rewritten = mcp_call("rewrite_for_sql", {"question": user_query, "schema_summary": get_schema()[:800]})
 
-                    with st.expander("Clarification"):
-                        st.write(rewritten)
 
-                    sql = generate_sql(rewritten, st.session_state.chat_history)
+                    sql = generate_sql(user_query, st.session_state.chat_history)
 
                     with st.expander("Requete SQL generee"):
                         st.code(sql, language="sql")
@@ -497,7 +652,8 @@ if user_query and user_query.strip():
                         response = f"Erreur SQL : {sql_result}\n\n```sql\n{sql}\n```"
                         st.error(response)
                     else:
-                        response = generate_answer(user_query, sql, sql_result, st.session_state.chat_history)
+                        formatted_result = _format_sql_result(sql_result, sql)
+                        response = generate_answer(user_query, sql, formatted_result, st.session_state.chat_history)
                         st.markdown(response)
                 except Exception as e:
                     response = f"Erreur : {e}"
