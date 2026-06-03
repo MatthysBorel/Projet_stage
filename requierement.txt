@@ -12,3 +12,4 @@ pillow
 matplotlib
 python-dotenv
 geoalchemy2
+pandas

@@ -7,6 +7,8 @@ import io
 import re
 import json
 import os
+import pathlib
+import sys
 from datetime import datetime
 import folium
 import streamlit as st
@@ -22,7 +24,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 load_dotenv()
-MCP_SERVER_SCRIPT = os.path.join(os.path.dirname(__file__), "mcp_server.py")
+MCP_SERVER_SCRIPT = str(pathlib.Path(__file__).parent / "mcp_server.py")
 NOW = datetime.now()
 
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2")
@@ -32,7 +34,8 @@ def _llm(temperature: float = 0) -> ChatOllama:
 
 
 async def _call_mcp(tool: str, args: dict) -> str:
-    params = StdioServerParameters(command="python", args=[MCP_SERVER_SCRIPT])
+    import sys
+    params = StdioServerParameters(command=sys.executable, args=[MCP_SERVER_SCRIPT])
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
@@ -41,7 +44,26 @@ async def _call_mcp(tool: str, args: dict) -> str:
 
 
 def mcp_call(tool: str, args: dict) -> str:
-    return asyncio.run(_call_mcp(tool, args))
+    import concurrent.futures
+
+    def _run_in_thread():
+        # Crée une nouvelle boucle isolée dans ce thread
+        if sys.platform == "win32":
+            loop = asyncio.SelectorEventLoop()  # force Selector sur Windows
+        else:
+            loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            return loop.run_until_complete(_call_mcp(tool, args))
+        finally:
+            loop.close()
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(_run_in_thread)
+        try:
+            return future.result(timeout=35)
+        except concurrent.futures.TimeoutError:
+            raise TimeoutError(f"MCP tool '{tool}' n'a pas repondu en 35s")
 
 
 def get_schema() -> str:
@@ -305,6 +327,24 @@ SQL :"""
     sql = re.sub(r'\b(?!l\.)\w+\.geom\b', 'l.geom', sql)
     return sql
 
+def _fix_date_extraction(sql: str) -> str:
+    sql = re.sub(
+        r'EXTRACT\s(\sYEAR\s+FROM\s+(?:TRIM\s()?(\w+)(?:\s))?\s(?:::[\w\s]+)?)',
+        lambda m: (
+            f"SUBSTRING(TRIM({m.group(1)}), 1, 4)::integer"
+            if not m.group(1).lower().startswith("annee")
+            else m.group(0)
+        ),
+        sql,
+        flags=re.IGNORECASE
+    )
+    sql = re.sub(
+        r"TRIM\((\w+)\)\s*!=\s*''",
+        r"TRIM(\1) ~ '^\\d{4}'",  
+        sql,
+        flags=re.IGNORECASE
+    )
+    return sql
 
 def generate_graph_sql(question: str) -> str:
     schema = get_schema()
@@ -315,30 +355,43 @@ REGLES ABSOLUES :
 - Maximum 2 colonnes : une colonne categorielle/temporelle + une colonne COUNT(*) ou SUM()
 - INTERDIT : jointures avec des tables non liees a la question
 - INTERDIT : colonnes geometry, geom, ST_*
+
 - Utilise UNIQUEMENT les tables et colonnes qui existent dans le schema ci-dessous
 - Pour une evolution temporelle, GROUP BY sur une colonne de date/annee de la table principale
+- Si date_debut ou date_fin sont de type TEXT/VARCHAR, caste-les toujours avec ::date avant EXTRACT ou DATE_TRUNC
+- Pour grouper par annee : EXTRACT(YEAR FROM col::date)
+- Les colonnes date sont stockées en TEXT avec potentiellement des espaces. Toujours TRIM avant le cast : EXTRACT(YEAR FROM TRIM(col)::date)
+- Filtre aussi les chaînes vides : WHERE col IS NOT NULL AND TRIM(col) != ''
+- Si tu realise une sous-requête sur localisation, toujours "IN" a la place de "=": WHERE fk_ref_loc IN (SELECT ......)
+- Pour les naissances, jointure personne -> localisation via p.fk_ref_loc = l.pk_ref_loc, selectionne l.commune
+- annee_naissance est de type TEXT. Pour extraire l'annee : SUBSTRING(TRIM(annee_naissance), 1, 4)::integer
+- N'utilise JAMAIS EXTRACT(YEAR FROM annee_naissance), la colonne est TEXT
+- N'utilise JAMAIS TRIM autour de EXTRACT
+- la colonne departement est de type TEXT, toujours comparer avec une chaine : l.departement = '33' jamais = 33
 
 EXEMPLES :
 Question : evolution du nombre d episodes professionnels par annee
 SQL :
-SELECT EXTRACT(YEAR FROM date_debut) AS annee, COUNT(*) AS nb_episodes
+SELECT EXTRACT(YEAR FROM TRIM(date_debut)::date) AS annee, COUNT(*) AS nb_episodes
 FROM professionnal_episode
-WHERE date_debut IS NOT NULL
+WHERE date_debut IS NOT NULL AND TRIM(date_debut) != ''
 GROUP BY annee
 ORDER BY annee;
 
-Question : repartition des types d episodes professionnels
+Question : lieux avec le plus de naissances limite 10
 SQL :
-SELECT type_episode, COUNT(*) AS nb
-FROM professionnal_episode
-GROUP BY type_episode
-ORDER BY nb DESC;
+SELECT l.commune, COUNT(*) AS nb_naissances
+FROM personne p
+JOIN localisation l ON p.fk_ref_loc = l.pk_ref_loc
+GROUP BY l.commune
+ORDER BY nb_naissances DESC
+LIMIT 10;
 
 Question : nombre d episodes residentiels par annee
 SQL :
-SELECT EXTRACT(YEAR FROM date_debut) AS annee, COUNT(*) AS nb_episodes
+SELECT EXTRACT(YEAR FROM TRIM(date_debut)::date) AS annee, COUNT(*) AS nb_episodes
 FROM residential_episode
-WHERE date_debut IS NOT NULL
+WHERE date_debut IS NOT NULL AND TRIM(date_debut) != ''
 GROUP BY annee
 ORDER BY annee;
 
@@ -351,11 +404,15 @@ SQL :"""
     first_select = re.search(r'(SELECT\b.*)', sql, re.IGNORECASE | re.DOTALL)
     if first_select:
         sql = first_select.group(1).strip()
+    sql = _fix_date_extraction(sql)
     return sql
+
+
 def run_graph(question: str) -> str:
     import pandas as pd
 
     sql = generate_graph_sql(question)
+    print("SQL GENERE:", sql)
 
     raw = mcp_call("run_graph_sql", {"query": sql})
     if raw.startswith("ERREUR"):
@@ -377,29 +434,41 @@ N'appelle JAMAIS plt.savefig(), plt.show() ou plt.close().
 N'importe rien (pandas, matplotlib, io sont déjà disponibles).
 
 Le DataFrame s'appelle df et est DEJA CHARGE. Ne le recharge pas.
-Colonnes disponibles : {columns_info}
+Colonnes disponibles (utilise CES NOMS EXACTS, sans faute de frappe) : {columns_info}
+Noms de colonnes exacts : {list(df.columns)}
 Échantillon de données :
 {sample}
 
-Utilise uniquement les colonnes listées ci-dessus.
-Génère un graphique adapté aux données pour répondre à la question.
+INTERDIT : inventer ou modifier un nom de colonne. Copie les noms depuis la liste ci-dessus.
+INTERDIT : range(len(df)), value_counts(), normalize=True a la place des valeurs brutes.
+L'axe des valeurs DOIT utiliser df['nom_colonne_numerique'] directement.
 plt.figure(figsize=(10, 6)) doit être la première ligne.
 Termine par plt.tight_layout().
 
 Question : {question}
 Code Python :"""
 
-    response = _llm().invoke(full_prompt)
-    code = response.content.replace("```python", "").replace("```", "").strip()
-    code = "\n".join(
-        line for line in code.splitlines()
-        if "plt.show()" not in line
-        and "plt.savefig(" not in line
-        and "plt.close(" not in line
-    )
+    if len(df.columns) == 2:
+        cat_col = df.columns[0]
+        num_col = df.columns[1]
+        code = f"""plt.figure(figsize=(10, 6))
+plt.barh(df['{cat_col}'][::-1], df['{num_col}'][::-1])
+plt.xlabel('{num_col}')
+plt.ylabel('{cat_col}')
+plt.title(question)
+plt.tight_layout()"""
+    else:
+        response = _llm().invoke(full_prompt)
+        code = response.content.replace("```python", "").replace("```", "").strip()
+        code = "\n".join(
+            line for line in code.splitlines()
+            if "plt.show()" not in line
+            and "plt.savefig(" not in line
+            and "plt.close(" not in line
+        )
 
     plt.close("all")
-    exec(code, {"plt": plt, "pd": pd, "df": df})
+    exec(code, {"plt": plt, "pd": pd, "df": df, "question": question})
     buf = io.BytesIO()
     plt.savefig(buf, format="png", bbox_inches="tight")
     plt.close("all")
@@ -508,80 +577,11 @@ if user_query and user_query.strip():
 
         if "image" in route:
             import traceback
-            import pandas as pd
             try:
-                with st.spinner("[1/5] Generation du SQL..."):
-                    sql = generate_graph_sql(user_query)
-                st.success(f"[1/5] SQL genere")
-                with st.expander("SQL graphique"):
-                    st.code(sql, language="sql")
-
-                with st.spinner("[2/5] Execution SQL via MCP..."):
-                    raw = mcp_call("run_graph_sql", {"query": sql})
-                st.success(f"[2/5] MCP repond")
-                with st.expander("Reponse MCP brute"):
-                    st.write(raw[:500])
-
-                if raw.startswith("ERREUR"):
-                    raise ValueError(raw)
-
-                with st.spinner("[3/5] Construction du DataFrame..."):
-                    records = json.loads(raw)
-                    df = pd.DataFrame(records)
-                st.success(f"[3/5] DataFrame : {df.shape[0]} lignes, colonnes={list(df.columns)}")
-
-                if df.empty:
-                    raise ValueError("La requete SQL n'a retourne aucun resultat.")
-
-                columns_info = ", ".join([f"{col} ({df[col].dtype})" for col in df.columns])
-                sample = df.head(5).to_string(index=False)
-
-                full_prompt = f"""Génère uniquement du code Python utilisant matplotlib.
-LE CODE DOIT ETRE IMMEDIATEMENT EXECUTABLE.
-Pas de texte, pas de Markdown, pas de balises ```.
-N'appelle JAMAIS plt.savefig(), plt.show() ou plt.close().
-N'importe rien (pandas, matplotlib, io sont déjà disponibles).
-
-Le DataFrame s'appelle df et est DEJA CHARGE. Ne le recharge pas.
-Colonnes disponibles : {columns_info}
-Échantillon de données :
-{sample}
-
-Utilise uniquement les colonnes listées ci-dessus.
-Génère un graphique adapté aux données pour répondre à la question.
-plt.figure(figsize=(10, 6)) doit être la première ligne.
-Termine par plt.tight_layout().
-
-Question : {user_query}
-Code Python :"""
-
-                with st.spinner("[4/5] Generation du code matplotlib par le LLM..."):
-                    code_response = _llm().invoke(full_prompt)
-                    code = code_response.content.replace("```python", "").replace("```", "").strip()
-                    code = "\n".join(
-                        line for line in code.splitlines()
-                        if "plt.show()" not in line
-                        and "plt.savefig(" not in line
-                        and "plt.close(" not in line
-                    )
-                st.success("[4/5] Code matplotlib genere")
-                with st.expander("Code matplotlib genere"):
-                    st.code(code, language="python")
-
-                with st.spinner("[5/5] Execution du code et rendu..."):
-                    plt.close("all")
-                    exec(code, {"plt": plt, "pd": pd, "df": df})
-                    buf = io.BytesIO()
-                    plt.savefig(buf, format="png", bbox_inches="tight")
-                    plt.close("all")
-                    buf.seek(0)
-                    img_b64 = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
-                st.success("[5/5] Graphique rendu")
-
-                image_data = img_b64.split(",")[1]
+                with st.spinner("Generation du graphique..."):
+                    response = run_graph(user_query)
+                image_data = response.split(",")[1]
                 st.image(Image.open(io.BytesIO(base64.b64decode(image_data))))
-                response = img_b64
-
             except Exception as e:
                 response = f"Erreur graphique : {e}"
                 st.error(response)

@@ -55,7 +55,7 @@ POSTGRES_USER=your_user
 POSTGRES_PASSWORD=your_password
 POSTGRES_DATABASE=your_database
 
-OLLAMA_MODEL=llama3
+OLLAMA_MODEL=llama3.2
 ```
 
 ### 3. Installer et lancer Ollama

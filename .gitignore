@@ -2,3 +2,5 @@
 mon_env/
 .env
 
+__pycache__/mcp_server.cpython-311.pyc
+.gitignore
